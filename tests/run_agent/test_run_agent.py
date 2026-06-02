@@ -5324,6 +5324,36 @@ class TestStreamingApiCall:
         assert tc[0].function.arguments == '{"path":"x.txt","content":"hel'
         assert resp.choices[0].finish_reason == "length"
 
+    def test_nameless_malformed_tool_fragment_is_dropped(self, agent):
+        """NVIDIA/Nemotron can stream a valid call plus a stray nameless brace.
+
+        The extra fragment is not executable and should not upgrade the whole
+        response to finish_reason=length.
+        """
+        chunks = [
+            _make_chunk(
+                tool_calls=[
+                    _make_tc_delta(
+                        0,
+                        "call_1",
+                        "web_search",
+                        '{"query":"NVIDIA DGX Spark GB10 price","limit":5',
+                    )
+                ]
+            ),
+            _make_chunk(tool_calls=[_make_tc_delta(1, None, None, "}")]),
+            _make_chunk(finish_reason="tool_calls"),
+        ]
+        agent.client.chat.completions.create.return_value = iter(chunks)
+
+        resp = agent._interruptible_streaming_api_call({"messages": []})
+
+        tc = resp.choices[0].message.tool_calls
+        assert len(tc) == 1
+        assert tc[0].function.name == "web_search"
+        assert tc[0].function.arguments == '{"query":"NVIDIA DGX Spark GB10 price","limit":5}'
+        assert resp.choices[0].finish_reason == "tool_calls"
+
     def test_ollama_reused_index_separate_tool_calls(self, agent):
         """Ollama sends every tool call at index 0 with different ids.
 

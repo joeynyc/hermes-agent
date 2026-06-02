@@ -1906,7 +1906,8 @@ def interruptible_streaming_api_call(agent, api_kwargs: dict, *, on_first_delta=
             for idx in sorted(tool_calls_acc):
                 tc = tool_calls_acc[idx]
                 arguments = tc["function"]["arguments"]
-                tool_name = tc["function"]["name"] or "?"
+                tool_name = tc["function"]["name"] or ""
+                drop_tool_call = False
                 if arguments and arguments.strip():
                     try:
                         json.loads(arguments)
@@ -1922,9 +1923,24 @@ def interruptible_streaming_api_call(agent, api_kwargs: dict, *, on_first_delta=
                         if repaired != "{}":
                             # Successfully repaired — use the fixed args
                             arguments = repaired
+                        elif not tool_name:
+                            # Some OpenAI-compatible streaming providers emit
+                            # stray nameless tool-call fragments after a valid
+                            # call, e.g. a lone "}" in a fresh index.  That is
+                            # not an executable tool call and should not poison
+                            # the whole streamed response as truncated.
+                            drop_tool_call = True
                         else:
                             # Unrepairable — flag for truncation handling
                             has_truncated_tool_args = True
+                if drop_tool_call:
+                    logger.warning(
+                        "Dropped malformed nameless streaming tool_call fragment "
+                        "(index=%s, args=%r)",
+                        idx,
+                        arguments[:80] if isinstance(arguments, str) else arguments,
+                    )
+                    continue
                 mock_tool_calls.append(SimpleNamespace(
                     id=tc["id"],
                     type=tc["type"],
